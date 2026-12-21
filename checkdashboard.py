@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import io
 import time
 from datetime import date, datetime, timedelta
 
@@ -23,6 +22,7 @@ st.set_page_config(
 
 TABLE = "checkin_test"
 ALLOWED_DB = "checkin_db"
+CITY_UNRECORDED = "未记录"
 
 # 只允许查询的字段，防止任何意外拼接
 COLUMNS = [
@@ -79,7 +79,6 @@ def check_login(cfg: dict) -> tuple[bool, str]:
             )
             if cur.fetchone()["n"] == 0:
                 return False, f"数据库 `{ALLOWED_DB}` 中不存在 `{TABLE}` 表"
-            # 确认是只读账号还是可写账号（仅提示，不修改权限）
             cur.execute("SELECT CURRENT_USER() AS u")
             cfg["current_user"] = cur.fetchone()["u"]
     except Exception as e:  # noqa: BLE001
@@ -133,6 +132,31 @@ def mask_phone(phone) -> str:
 
 def to_local_datetime(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, errors="coerce")
+
+
+DIRECT_CITIES = {"北京", "上海", "天津", "重庆"}
+
+
+def normalize_city(value) -> str | None:
+    """规范为“XX市”：直辖市补“市”，其余只认以“市”结尾的名称；非城市名称返回 None。"""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    if s in DIRECT_CITIES:
+        return s + "市"
+    return s if s.endswith("市") else None
+
+
+def city_bucket(value) -> str | None:
+    """用于城市分布统计：合法城市名返回“XX市”；空值归为“未记录”；其余忽略。"""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return CITY_UNRECORDED
+    s = str(value).strip()
+    if not s:
+        return CITY_UNRECORDED
+    return normalize_city(s)
 
 
 def logout():
@@ -230,6 +254,7 @@ def render_dashboard():
             df["checkin_time"] = to_local_datetime(df["checkin_time"])
             df["created_at"] = to_local_datetime(df["created_at"])
             df["_date"] = df["checkin_time"].dt.date
+            df["_city"] = df["city"].map(city_bucket)
 
         # ----- 顶部指标 -----
         today = date.today()
@@ -264,11 +289,14 @@ def render_dashboard():
         elif isinstance(date_range, (tuple, list)) and len(date_range) == 1:
             view = view[view["_date"] >= date_range[0]]
 
-        cities = sorted([c for c in df["city"].dropna().unique().tolist() if str(c).strip()])
+        # 城市筛选只列合法“XX市”和“未记录”，学校等非城市名称忽略
+        cities = sorted({c for c in df["_city"].dropna().unique().tolist() if c != CITY_UNRECORDED})
+        if (df["_city"] == CITY_UNRECORDED).any():
+            cities.append(CITY_UNRECORDED)
         with st.sidebar:
             picked_cities = st.multiselect("城市", options=cities, default=[])
         if picked_cities:
-            view = view[view["city"].isin(picked_cities)]
+            view = view[view["_city"].isin(picked_cities)]
 
         st.caption(
             f"最近刷新：{now.strftime('%Y-%m-%d %H:%M:%S')} · 自动刷新：{'每 5 秒' if auto else '关闭'} · "
@@ -293,152 +321,20 @@ def render_dashboard():
                         monthly = trend.assign(月份=trend["checkin_time"].dt.strftime("%Y-%m")).groupby("月份").size().reset_index(name="次数")
                         st.bar_chart(monthly, x="月份", y="次数", height=260, color="#38bdf8")
         with c2:
-            port = st.number_input("端口", min_value=1, max_value=65535, value=3306, step=1)
-        c3, c4 = st.columns(2)
-        with c3:
-            database = st.text_input("数据库", value=ALLOWED_DB, disabled=True)
-        with c4:
-            user = st.text_input("用户名", value="", placeholder="MySQL 用户名")
-        password = st.text_input("密码", type="password", value="", placeholder="MySQL 密码")
-        submitted = st.form_submit_button("登录", type="primary", width="stretch")
-
-    if submitted:
-        cfg = {
-            "host": host.strip(),
-            "port": int(port),
-            "database": ALLOWED_DB,
-            "user": user.strip(),
-            "password": password,
-        }
-        with st.spinner("正在验证数据库连接…"):
-            ok, msg = check_login(cfg)
-        if ok:
-            st.session_state["cfg"] = cfg
-            st.session_state["login_time"] = time.time()
-            st.session_state["login_user"] = cfg["current_user"]
-            st.rerun()
-        else:
-            st.error(msg)
-    st.caption("提示：凭证仅保存在当前浏览器会话内存中，关闭标签页即失效，不会写入磁盘。")
-
-
-# --------------------------------------------------------------------------
-# 数据看板
-# --------------------------------------------------------------------------
-def render_dashboard():
-    cfg = st.session_state["cfg"]
-
-    # ---------- 侧边栏：连接信息 / 筛选 / 设置 ----------
-    with st.sidebar:
-        st.header("连接信息")
-        st.success(f"已连接 `{cfg['host']}:{cfg['port']}`\n\n数据库 `{cfg['database']}` · 表 `{TABLE}`", icon="✅")
-        st.caption(f"当前账号：`{st.session_state.get('login_user', cfg['user'])}`")
-        auto = st.toggle("自动刷新", value=True, help="开启后每 5 秒重新查询 checkin_test")
-        st.divider()
-        st.header("筛选")
-        keyword = st.text_input("关键词", placeholder="姓名 / 手机号 / 城市 / 地址", value="")
-        date_range = st.date_input(
-            "打卡日期范围",
-            value=None,
-            help="不填则展示全部记录；选择起止日期后只统计和展示该范围",
-        )
-        desensitize = st.toggle("姓名 / 手机号脱敏", value=False, help="投屏或分享时建议开启")
-        st.divider()
-        if st.button("退出登录", width="stretch", icon="🚪"):
-            logout()
-            st.rerun()
-        st.caption(f"登录时间：{datetime.fromtimestamp(st.session_state['login_time']).strftime('%Y-%m-%d %H:%M:%S')}")
-
-    # ---------- 读取数据（自动刷新片段） ----------
-    refresh_interval = "5s" if auto else None
-
-    @st.fragment(run_every=refresh_interval)
-    def panel():
-        try:
-            df = load_all(cfg)
-        except Exception as e:  # noqa: BLE001
-            st.error(f"查询失败：{e}")
-            st.caption("如为连接中断，请重新登录。")
-            return
-
-        now = datetime.now()
-        if not df.empty:
-            df["checkin_time"] = to_local_datetime(df["checkin_time"])
-            df["created_at"] = to_local_datetime(df["created_at"])
-            df["_date"] = df["checkin_time"].dt.date
-
-        # ----- 顶部指标 -----
-        today = date.today()
-        today_df = df[df["_date"] == today] if not df.empty else df
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("累计打卡记录", f"{len(df):,}")
-        m2.metric("打卡人数", f"{df['phone_number'].nunique() if not df.empty else 0:,}")
-        m3.metric("有记录天数", f"{df['_date'].nunique() if not df.empty else 0:,}")
-        m4.metric("今日打卡", f"{len(today_df):,}", delta=f"今日 {today_df['phone_number'].nunique()} 人" if not today_df.empty else None)
-        latest = df["checkin_time"].max() if not df.empty else None
-        m5.metric("最近打卡时间", latest.strftime("%m-%d %H:%M:%S") if pd.notna(latest) else "—")
-
-        if df.empty:
-            st.warning("checkin_test 表中暂无数据")
-            return
-
-        # ----- 筛选 -----
-        view = df.copy()
-        if keyword.strip():
-            kw = keyword.strip()
-            mask = (
-                view["user_name"].fillna("").astype(str).str.contains(kw, case=False, na=False)
-                | view["phone_number"].fillna("").astype(str).str.contains(kw, case=False, na=False)
-                | view["city"].fillna("").astype(str).str.contains(kw, case=False, na=False)
-                | view["address"].fillna("").astype(str).str.contains(kw, case=False, na=False)
-            )
-            view = view[mask]
-
-        if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
-            d0, d1 = date_range
-            view = view[(view["_date"] >= d0) & (view["_date"] <= d1)]
-        elif isinstance(date_range, (tuple, list)) and len(date_range) == 1:
-            view = view[view["_date"] >= date_range[0]]
-
-        cities = sorted([c for c in df["city"].dropna().unique().tolist() if str(c).strip()])
-        with st.sidebar:
-            picked_cities = st.multiselect("城市", options=cities, default=[])
-        if picked_cities:
-            view = view[view["city"].isin(picked_cities)]
-
-        st.caption(
-            f"最近刷新：{now.strftime('%Y-%m-%d %H:%M:%S')} · 自动刷新：{'每 5 秒' if auto else '关闭'} · "
-            f"筛选后 {len(view):,} / {len(df):,} 条"
-        )
-
-        # ----- 图表 -----
-        c1, c2 = st.columns([3, 2])
-        with c1:
-            with st.container(border=True):
-                st.markdown("**每日打卡次数**（近 30 天）")
-                trend = view[view["_date"] >= (today - timedelta(days=29))]
-                if trend.empty:
-                    st.caption("所选范围内暂无数据")
-                else:
-                    daily = trend.groupby("_date").size().reset_index(name="次数")
-                    daily["_date"] = pd.to_datetime(daily["_date"])
-                    full_idx = pd.date_range(today - timedelta(days=29), today, freq="D")
-                    daily = daily.set_index("_date").reindex(full_idx, fill_value=0).rename_axis("日期").reset_index()
-                    st.bar_chart(daily, x="日期", y="次数", height=260, color="#38bdf8")
-        with c2:
             with st.container(border=True):
                 st.markdown("**打卡城市分布**")
-                if view.empty:
+                city_view = view[view["_city"].notna()]
+                if city_view.empty:
                     st.caption("所选范围内暂无数据")
                 else:
                     city_counts = (
-                        view.assign(city=view["city"].fillna("未记录").replace("", "未记录"))
-                        .groupby("city")
+                        city_view.groupby("_city")
                         .size()
                         .sort_values(ascending=False)
                         .reset_index(name="次数")
+                        .rename(columns={"_city": "城市"})
                     )
-                    st.bar_chart(city_counts, x="city", y="次数", horizontal=True, height=260, color="#a78bfa")
+                    st.bar_chart(city_counts, x="城市", y="次数", horizontal=True, height=260, color="#a78bfa")
 
         # ----- 数据表 -----
         st.markdown("### 实时打卡记录")
