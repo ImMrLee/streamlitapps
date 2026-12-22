@@ -219,7 +219,7 @@ def render_dashboard():
     # ---------- 侧边栏：连接信息 / 筛选 / 设置 ----------
     with st.sidebar:
         st.header("连接信息")
-        st.success(f"已连接 `{cfg['host']}:{cfg['port']}`\n\n数据库 `{cfg['database']}` · 表 `{TABLE}`", icon="✅")
+        st.success(f"已连接 `{cfg['host']}:{cfg['port']}`\n\n数据库 `{cfg['database']}` · 表 `{TABLE}`")
         st.caption(f"当前账号：`{st.session_state.get('login_user', cfg['user'])}`")
         auto = st.toggle("自动刷新", value=True, help="开启后每 5 秒重新查询 checkin_test")
         st.divider()
