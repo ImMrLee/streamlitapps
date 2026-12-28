@@ -1444,10 +1444,24 @@ def md_escape(text: str) -> str:
     return s
 
 
+_QCODE_CSS = """<style>
+.ds-qcode { margin: 0.35rem 0 0.25rem 0; padding: 0.6rem 0.8rem; border-radius: 0.4rem;
+  background: rgba(128,128,128,0.10); font-family: ui-monospace, SFMono-Regular, Menlo,
+  Consolas, "Liberation Mono", monospace; font-size: 0.86rem; line-height: 1.42;
+  white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+</style>"""
+
+
+def compact_code_text(text: str) -> str:
+    """去掉题目代码中多余的空行（每个原始行之间被插入了空行），保持紧凑。"""
+    return "\n".join(line.rstrip() for line in text.splitlines() if line.strip())
+
+
 def show_question_text(q):
     text = q["text"]
     if q["kind"] == "code" or q["num"] in (29, 33, 75) or len(text) > 350:
-        st.code(text, language=None)
+        compact = compact_code_text(text)
+        st.html(_QCODE_CSS + f'<pre class="ds-qcode">{html.escape(compact)}</pre>')
     else:
         st.markdown(md_escape(text).replace("\n", "  \n"))
     if q.get("image"):
@@ -1623,7 +1637,7 @@ def render_text(q):
     )
     with st.expander("查看参考答案与解析（点击展开）", expanded=False):
         st.markdown("**参考答案：**")
-        st.markdown(_TEXT_ANSWER_CSS + build_reference_html(q["reference"]), unsafe_allow_html=True)
+        st.html(_TEXT_ANSWER_CSS + build_reference_html(q["reference"]))
         st.markdown(f"**解析：** {md_escape(q['explanation'])}")
 
 
