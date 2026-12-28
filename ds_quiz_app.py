@@ -9,7 +9,9 @@
 """
 import base64
 import gzip
+import html
 import json
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -1515,6 +1517,102 @@ def render_fill(q):
         st.markdown(f"**解析：** {md_escape(q['explanation'])}")
 
 
+_TEXT_ANSWER_CSS = """<style>
+.ds-ref { line-height: 1.45; font-size: 0.95rem; }
+.ds-ref p { margin: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+.ds-ref p.ds-p { text-indent: 2em; }
+.ds-ref p.ds-item { padding-left: 2em; text-indent: -2em; }
+.ds-ref p.ds-item .ds-mark { display: inline-block; width: 2em; text-indent: 0; }
+.ds-ref p.ds-bullet { padding-left: 1.5em; text-indent: -1.2em; }
+.ds-ref p.ds-bullet .ds-mark { display: inline-block; width: 1.2em; text-indent: 0; }
+.ds-ref .ds-gap { height: 0.35rem; }
+.ds-ref pre.ds-code { margin: 0.3rem 0 0.3rem 1.5em; padding: 0.5rem 0.75rem;
+  border-radius: 0.4rem; background: rgba(128,128,128,0.12); line-height: 1.35;
+  font-size: 0.85rem; white-space: pre; overflow-x: auto; }
+</style>"""
+
+_BULLET_RE = re.compile(r"^([·•\-])\s*(.*)$")
+_ITEM_RE = re.compile(r"^((?:[（(]\d+[)）]|\d+[.、)）]|[①②③④⑤⑥⑦⑧⑨⑩]|[A-Za-z][.、]))\s*(.*)$")
+
+
+def _is_code_line(line):
+    s = line.strip()
+    if not s:
+        return False
+    if line.startswith(("    ", "\t")):
+        return True
+    if s in ("{", "}", "};"):
+        return True
+    if s.startswith((
+        "//", "/*", "*/", "public ", "private ", "protected ", "final ", "int ",
+        "Object", "Queue<", "SeqStack ", "for (", "while (", "if (", "} catch",
+        "} else", "return ", "throw ", "System.", "top", "stack", "maxStackSize",
+        "try {",
+    )):
+        return True
+    return s.endswith(("{", "}"))
+
+
+def build_reference_html(ref: str) -> str:
+    """把简答题参考答案排成紧凑段落：正文首行缩进、编号/项目符号悬挂缩进、代码保留缩进。"""
+    lines = ref.splitlines()
+    n = len(lines)
+    parts = []
+    i = 0
+    while i < n:
+        line = lines[i]
+        if not line.strip():
+            if parts and not parts[-1].startswith('<div class="ds-gap"'):
+                parts.append('<div class="ds-gap"></div>')
+            i += 1
+            continue
+
+        if _is_code_line(line):
+            buf = []
+            while i < n:
+                cur = lines[i]
+                if _is_code_line(cur):
+                    buf.append(cur)
+                    i += 1
+                elif not cur.strip():
+                    j = i
+                    while j < n and not lines[j].strip():
+                        j += 1
+                    if j < n and _is_code_line(lines[j]):
+                        buf.extend([""] * (j - i))
+                        i = j
+                    else:
+                        break
+                else:
+                    break
+            code = "\n".join(buf).strip("\n")
+            parts.append(f'<pre class="ds-code">{html.escape(code)}</pre>')
+            continue
+
+        s = line.strip()
+        m = _BULLET_RE.match(s)
+        if m:
+            parts.append(
+                f'<p class="ds-bullet"><span class="ds-mark">{html.escape(m.group(1))}</span>'
+                f"{html.escape(m.group(2))}</p>"
+            )
+            i += 1
+            continue
+        m = _ITEM_RE.match(s)
+        if m:
+            parts.append(
+                f'<p class="ds-item"><span class="ds-mark">{html.escape(m.group(1))}</span>'
+                f"{html.escape(m.group(2))}</p>"
+            )
+            i += 1
+            continue
+        parts.append(f'<p class="ds-p">{html.escape(s)}</p>')
+        i += 1
+    while parts and parts[-1].startswith('<div class="ds-gap"'):
+        parts.pop()
+    return '<div class="ds-ref">' + "".join(parts) + "</div>"
+
+
 def render_text(q):
     num = q["num"]
     st.text_area(
@@ -1525,11 +1623,7 @@ def render_text(q):
     )
     with st.expander("查看参考答案与解析（点击展开）", expanded=False):
         st.markdown("**参考答案：**")
-        ref = q["reference"]
-        if any(k in ref for k in ("public class", "public static", "Queue<", "while (", "String s")):
-            st.code(ref, language=None)
-        else:
-            st.markdown(md_escape(ref).replace("\n", "  \n"))
+        st.markdown(_TEXT_ANSWER_CSS + build_reference_html(q["reference"]), unsafe_allow_html=True)
         st.markdown(f"**解析：** {md_escape(q['explanation'])}")
 
 
