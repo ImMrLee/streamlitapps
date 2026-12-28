@@ -1411,7 +1411,7 @@ _IMG_GZ_B64 = (
     "PfLfwucXLF4QcGnW79XWD7zJLjx6HMqaCZr6H9cWL8HWXgEA"
 )
 
-st.set_page_config(page_title="数据结构与算法 · 刷题", page_icon="📚", layout="wide")
+st.set_page_config(page_title="超星学习通", layout="wide")
 
 
 @st.cache_data
