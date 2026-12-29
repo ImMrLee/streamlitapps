@@ -862,8 +862,11 @@ def render_fill(index: int, q: dict[str, Any], mode: str, submitted: bool) -> No
         )
         answered = is_answered("fill", value)
         correct = is_correct("fill", q, value)
-        if submitted or (mode == "练习模式" and answered):
+        if submitted:
             show_objective_feedback("fill", q, answered, correct)
+        elif mode == "练习模式":
+            with st.expander("查看答案解析", expanded=False):
+                show_objective_feedback("fill", q, answered, correct)
 
 
 def render_short(index: int, q: dict[str, Any], mode: str, submitted: bool) -> None:
@@ -902,10 +905,10 @@ with st.sidebar:
         key="mode",
         required=True,
         width="stretch",
-        help="练习模式：每题作答后立即显示对错与解析；考试模式：点击“提交并批改”后统一查看。",
+        help="练习模式：选择题、判断题作答后立即显示解析，填空题可手动展开答案解析；考试模式：点击“提交并批改”后统一查看。",
     )
     mode = mode or MODE_OPTIONS[0]
-    st.caption("练习模式：作答后立即显示解析。考试模式：交卷后统一批改并显示解析。")
+    st.caption("练习模式：客观题作答后即时反馈；填空题可手动展开答案解析。考试模式：交卷后统一批改。")
 
     st.divider()
     st.subheader("答题进度")
@@ -996,7 +999,7 @@ with tabs[2]:
         render_tf(index, question, mode, submitted)
 
 with tabs[3]:
-    st.caption("共 10 题，每题 1 分，合计 10 分。答案不区分大小写和空格，请填写最核心的词语或表达式。")
+    st.caption("共 10 题，每题 1 分，合计 10 分。答案不区分大小写和空格；练习模式下可展开查看答案解析。")
     for index, question in enumerate(FILL_BLANK, start=1):
         render_fill(index, question, mode, submitted)
 
