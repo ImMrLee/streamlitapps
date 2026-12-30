@@ -2301,8 +2301,7 @@ def render_answer_expander(answer, title="查看参考答案（依据教材整�
         rich_text(answer, "my-ans")
 
 
-def render_subjective():
-    chapter = st.selectbox("选择章节", SUBJ_CHAPTERS, key="subj_chapter")
+def render_subjective(chapter):
     docs = [d for d in SUBJECTIVE if d["chapter"] == chapter]
     doc = docs[0]
     st.subheader(f"{doc['chapter']} · {doc['title']}")
@@ -2343,8 +2342,7 @@ def render_subjective():
                     st.divider()
 
 
-def render_cases():
-    chapter = st.selectbox("选择章节", CASE_CHAPTERS, key="case_chapter")
+def render_cases(chapter):
     docs = [d for d in CASES if d["chapter"] == chapter]
     doc = docs[0]
     st.subheader(f"{doc['chapter']} · {doc['title']}")
@@ -2391,6 +2389,8 @@ with st.sidebar:
             st.rerun()
         st.caption("选择题作答后立即提示正误；每题下方可展开查看正确答案与历史作答记录。")
     elif page == "主观题练习":
+        subj_chapter = st.selectbox("选择章节", SUBJ_CHAPTERS, index=0, key="subj_chapter")
+        st.divider()
         st.caption("共 6 份主观题练习文档（第一至第六章），52 道题。")
         if st.button("🧹 清空主观题作答记录", use_container_width=True):
             for k in list(st.session_state.keys()):
@@ -2400,8 +2400,10 @@ with st.sidebar:
         st.caption("参考答案为教材原理整理，非课程官方标准答案。")
     elif page == "考试模式（100分）":
         st.caption("考试模式：随机抽题，满分 100 分；提交前不显示答案，提交后由 AI 对主观题评分。")
-        st.caption("AI评分仅以娱乐和学习为主，请谨慎辨别AI评价的真实性")
+        st.caption("AI 评分参数已固定在代码中，页面不提供模型设置。")
     else:
+        case_chapter = st.selectbox("选择章节", CASE_CHAPTERS, index=0, key="case_chapter")
+        st.divider()
         st.caption("共 8 份案例分析文档，18 个案例、32 个思考讨论题。")
         st.caption("案例评析为课程文档原文，可展开核对。")
 
@@ -2447,10 +2449,10 @@ if page == "客观题（章节测验）":
         st.caption(f"当前共显示 {shown_total} 道客观题。")
 
 elif page == "主观题练习":
-    render_subjective()
+    render_subjective(subj_chapter)
 
 elif page == "案例分析":
-    render_cases()
+    render_cases(case_chapter)
 
 else:
     render_exam()
