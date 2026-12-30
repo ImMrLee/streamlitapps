@@ -9,7 +9,8 @@
 - 6 份主观题练习题，共 52 题（辨析 / 论述 / 材料分析），附依据教材整理的参考答案；
 - 8 份案例分析文档，共 18 个案例、32 个思考讨论题，附课程文档中的案例评析；
 - 考试模式：按 30 单选 + 15 多选 + 3 辨析 + 1 材料 + 1 论述随机组卷，
-  满分 100 分；提交后客观题自动判分，主观题调用 Xiaomi MiMo（默认 mimo-v2.6-flash）评分。
+  满分 100 分；开考须知弹窗、全屏、90 分钟倒计时、时间到自动提交，
+  提交后客观题自动判分，主观题调用 Xiaomi MiMo（默认 mimo-v2.6-flash）评分。
 
 全部数据已内嵌在本文件中，只需上传本文件即可运行，不依赖额外 json / 图片文件。
 """
@@ -1832,6 +1833,8 @@ CASE_CHAPTERS = [d["chapter"] for d in CASES]
 MIMO_DEFAULT_BASE_URL = "https://api.xiaomimimo.com/v1"
 MIMO_DEFAULT_MODEL = "mimo-v2.6-flash"
 MIMO_DEFAULT_API_KEY = "sk-crufg2ms9taovcgspz70ikbfpdyqy3b8vhekjshxbjuq9vpm"
+EXAM_DURATION_SECONDS = 90 * 60
+EXAM_UNLOAD_MESSAGE = "如果现在关闭，答题记录会丢失，继续？"
 EXAM_PLAN = [
     ("single", "一、单选题", 30, 1),
     ("multi", "二、多选题", 15, 2),
@@ -1839,6 +1842,341 @@ EXAM_PLAN = [
     ("cailiao", "四、材料题", 1, 10),
     ("lunshu", "五、论述题", 1, 15),
 ]
+
+# 考试模式前端控制器：开考须知弹窗、全屏、90 分钟倒计时、离开页面提醒。
+# 使用 Streamlit CCv2 内联组件，所有事件通过 trigger 回到 Python。
+_EXAM_GUARD_HTML = """
+<div id="mayuan-exam-root">
+  <div id="exam-timer" class="exam-timer" role="timer" aria-label="考试剩余时间" hidden>
+    <span class="timer-dot" aria-hidden="true"></span>
+    <span id="timer-label" class="timer-label">剩余时间</span>
+    <strong id="timer-value" class="timer-value">01:30:00</strong>
+  </div>
+
+  <dialog id="exam-start-dialog" class="exam-dialog"
+          aria-labelledby="exam-dialog-title" aria-describedby="exam-dialog-desc">
+    <div class="dialog-kicker">模拟考试 · 满分 100 分</div>
+    <h2 id="exam-dialog-title">考试开始前，请确认</h2>
+    <p id="exam-dialog-desc" class="dialog-notice">限时一个半小时，建议全程自主答题，不要关闭这个页面。</p>
+    <ul class="dialog-rules">
+      <li>点击“开始考试并全屏”后，浏览器将进入全屏模式，倒计时立即开始。</li>
+      <li>考试过程中请勿刷新或关闭页面；如尝试关闭，浏览器会弹出确认提示。</li>
+      <li>时间到后试卷将自动提交，主观题由 AI 评分。</li>
+      <li>提交前不显示答案，提交后无法修改。</li>
+    </ul>
+    <button id="exam-start-btn" class="start-btn" type="button">开始考试并全屏</button>
+  </dialog>
+</div>
+"""
+
+_EXAM_GUARD_CSS = """
+:host {
+  position: fixed !important;
+  top: 0 !important;
+  right: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  z-index: 2147483000;
+}
+#mayuan-exam-root {
+  font-family: var(--st-font, sans-serif);
+  color: var(--st-text-color, #262730);
+  pointer-events: none;
+}
+.exam-timer {
+  position: fixed;
+  top: 0.9rem;
+  right: 1rem;
+  z-index: 2147483001;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--st-border-color, #d5d7dd);
+  border-radius: 999px;
+  background: var(--st-background-color, #ffffff);
+  color: var(--st-text-color, #262730);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  font-size: 0.92rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.exam-timer[hidden] { display: none; }
+.timer-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--st-green-color, #21a35a);
+  flex: none;
+}
+.timer-value {
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+}
+.exam-timer.is-warning {
+  border-color: var(--st-red-color, #d93025);
+}
+.exam-timer.is-warning .timer-dot { background: var(--st-red-color, #d93025); }
+.exam-timer.is-warning .timer-value { color: var(--st-red-text-color, #b3261e); }
+.exam-timer.is-expired .timer-dot { background: var(--st-red-color, #d93025); }
+
+.exam-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-width: none;
+  margin: auto;
+  pointer-events: auto;
+  padding: 1.6rem 1.7rem 1.5rem;
+  border: 1px solid var(--st-border-color, #d5d7dd);
+  border-radius: var(--st-base-radius, 0.85rem);
+  background: var(--st-background-color, #ffffff);
+  color: var(--st-text-color, #262730);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+  font-family: var(--st-font, sans-serif);
+}
+.exam-dialog::backdrop {
+  background: rgba(12, 18, 28, 0.62);
+  backdrop-filter: blur(2px);
+}
+.exam-dialog h2 {
+  margin: 0.25rem 0 0.75rem;
+  color: var(--st-heading-color, var(--st-text-color, #262730));
+  font-family: var(--st-heading-font, var(--st-font, sans-serif));
+  font-size: 1.45rem;
+  line-height: 1.35;
+}
+.dialog-kicker {
+  color: var(--st-primary-color, #ff4b4b);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.dialog-notice {
+  margin: 0 0 0.9rem;
+  padding: 0.8rem 0.95rem;
+  border-left: 4px solid var(--st-primary-color, #ff4b4b);
+  border-radius: 0.35rem;
+  background: var(--st-secondary-background-color, #f0f2f6);
+  font-size: 1.02rem;
+  font-weight: 650;
+  line-height: 1.7;
+}
+.dialog-rules {
+  margin: 0 0 1.25rem;
+  padding-left: 1.25rem;
+  color: var(--st-text-color, #262730);
+  font-size: 0.93rem;
+  line-height: 1.8;
+}
+.dialog-rules li + li { margin-top: 0.2rem; }
+.start-btn {
+  width: 100%;
+  min-height: 2.8rem;
+  padding: 0.65rem 1rem;
+  border: 0;
+  border-radius: var(--st-button-radius, 0.5rem);
+  background: var(--st-primary-color, #ff4b4b);
+  color: #ffffff;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.start-btn:hover { filter: brightness(0.94); }
+.start-btn:focus-visible {
+  outline: 3px solid var(--st-text-color, #262730);
+  outline-offset: 3px;
+}
+.start-btn:disabled { opacity: 0.72; cursor: wait; }
+@media (max-width: 640px) {
+  .exam-timer { top: 0.55rem; right: 0.55rem; padding: 0.45rem 0.7rem; font-size: 0.82rem; }
+  .exam-dialog { padding: 1.25rem 1.1rem 1.1rem; }
+}
+"""
+
+_EXAM_GUARD_JS = """
+export default function (component) {
+  const { data, parentElement, setTriggerValue } = component || {}
+  const phase = (data && data.phase) || "idle"
+  const dialog = parentElement.querySelector("#exam-start-dialog")
+  const startBtn = parentElement.querySelector("#exam-start-btn")
+  const timer = parentElement.querySelector("#exam-timer")
+  const timerLabel = parentElement.querySelector("#timer-label")
+  const timerValue = parentElement.querySelector("#timer-value")
+
+  const TICK_KEY = "__mayuanExamTick"
+  const GUARD_KEY = "__mayuanExamUnloadGuard"
+
+  const clearTick = () => {
+    if (window[TICK_KEY]) {
+      clearInterval(window[TICK_KEY])
+      window[TICK_KEY] = null
+    }
+  }
+
+  const armUnload = () => {
+    const guard = window[GUARD_KEY] || (window[GUARD_KEY] = { armed: false, handler: null })
+    if (!guard.handler) {
+      guard.handler = (event) => {
+        const message = (data && data.unload_message) || "如果现在关闭，答题记录会丢失，继续？"
+        event.preventDefault()
+        event.returnValue = message
+        return message
+      }
+    }
+    if (!guard.armed) {
+      window.addEventListener("beforeunload", guard.handler)
+      guard.armed = true
+    }
+  }
+
+  const disarmUnload = () => {
+    const guard = window[GUARD_KEY]
+    if (guard && guard.armed) {
+      window.removeEventListener("beforeunload", guard.handler)
+      guard.armed = false
+    }
+  }
+
+  const formatTime = (totalSeconds) => {
+    const seconds = Math.max(0, Math.ceil(totalSeconds))
+    const h = Math.floor(seconds / 3600)
+    const m = Math.floor((seconds % 3600) / 60)
+    const s = seconds % 60
+    return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":")
+  }
+
+  const closeDialog = () => {
+    if (dialog && dialog.open) {
+      try { dialog.close() } catch (_) {}
+    }
+  }
+
+  clearTick()
+
+  if (phase === "intro") {
+    disarmUnload()
+    if (timer) timer.hidden = true
+    if (dialog) {
+      dialog.oncancel = (event) => event.preventDefault()
+      if (!dialog.open) {
+        try { dialog.showModal() } catch (_) { dialog.setAttribute("open", "") }
+      }
+    }
+    if (startBtn) {
+      startBtn.disabled = false
+      startBtn.textContent = "开始考试并全屏"
+      startBtn.onclick = async () => {
+        if (startBtn.disabled) return
+        startBtn.disabled = true
+        startBtn.textContent = "正在进入全屏…"
+        let fullscreen = false
+        let fullscreenError = ""
+        try {
+          const root = document.documentElement
+          if (root && typeof root.requestFullscreen === "function") {
+            await root.requestFullscreen({ navigationUI: "hide" })
+            fullscreen = Boolean(document.fullscreenElement)
+          } else {
+            fullscreenError = "当前浏览器不支持全屏 API"
+          }
+        } catch (error) {
+          fullscreenError = String((error && error.message) || error || "全屏请求被拒绝")
+        }
+        setTriggerValue("started", {
+          at: Date.now(),
+          fullscreen: fullscreen,
+          fullscreen_error: fullscreenError,
+        })
+      }
+    }
+  } else if (phase === "running") {
+    closeDialog()
+    if (timer) timer.hidden = false
+    armUnload()
+
+    const remainingAtRender = Math.max(0, Number(data && data.remaining_ms) || 0)
+    const deadlineAt = performance.now() + remainingAtRender
+    let expiredSent = false
+
+    const renderTimer = () => {
+      const remaining = Math.max(0, deadlineAt - performance.now())
+      const totalSeconds = Math.ceil(remaining / 1000)
+      if (timerValue) timerValue.textContent = formatTime(totalSeconds)
+      const isExpired = remaining <= 0
+      const isWarning = !isExpired && remaining <= 5 * 60 * 1000
+      if (timer) {
+        timer.classList.toggle("is-warning", isWarning)
+        timer.classList.toggle("is-expired", isExpired)
+        timer.setAttribute("aria-label", isExpired ? "考试时间已到，正在自动提交" : "考试剩余时间 " + formatTime(totalSeconds))
+      }
+      if (timerLabel) {
+        timerLabel.textContent = isExpired ? "时间到，正在提交" : (isWarning ? "剩余时间（不足5分钟）" : "剩余时间")
+      }
+      if (isExpired && !expiredSent) {
+        expiredSent = true
+        setTriggerValue("expired", { at: Date.now() })
+      }
+    }
+
+    renderTimer()
+    window[TICK_KEY] = setInterval(renderTimer, 250)
+  } else {
+    closeDialog()
+    if (timer) timer.hidden = true
+    disarmUnload()
+    if (phase === "submitted" && document.fullscreenElement && document.exitFullscreen) {
+      try { document.exitFullscreen().catch(() => {}) } catch (_) {}
+    }
+  }
+
+  return () => {
+    clearTick()
+    disarmUnload()
+  }
+}
+"""
+
+EXAM_GUARD_COMPONENT = st.components.v2.component(
+    "mayuan_exam_guard",
+    html=_EXAM_GUARD_HTML,
+    css=_EXAM_GUARD_CSS,
+    js=_EXAM_GUARD_JS,
+)
+
+
+def exam_phase(exam):
+    if exam.get("submitted"):
+        return "submitted"
+    if exam.get("started_at"):
+        return "running"
+    return "intro"
+
+
+def render_exam_guard(exam):
+    """挂载考试前端控制器，并返回本次触发的 started / expired 事件。"""
+    phase = exam_phase(exam)
+    remaining_ms = 0
+    if phase == "running" and exam.get("deadline"):
+        remaining_ms = max(0, int((float(exam["deadline"]) - time.time()) * 1000))
+    result = EXAM_GUARD_COMPONENT(
+        key=f"exam_guard_{exam['id']}",
+        data={
+            "phase": phase,
+            "remaining_ms": remaining_ms,
+            "duration_ms": EXAM_DURATION_SECONDS * 1000,
+            "unload_message": EXAM_UNLOAD_MESSAGE,
+        },
+        on_started_change=lambda: None,
+        on_expired_change=lambda: None,
+    )
+    return {
+        "started": getattr(result, "started", None),
+        "expired": getattr(result, "expired", None),
+    }
 
 
 @st.cache_data
@@ -1922,6 +2260,12 @@ def make_exam():
         "questions": questions,
         "submitted": False,
         "result": None,
+        "started_at": None,
+        "deadline": None,
+        "force_submit": False,
+        "fullscreen_ok": None,
+        "fullscreen_error": "",
+        "auto_submitted": False,
     }
 
 
@@ -2067,6 +2411,26 @@ def grade_exam(exam, api_key, base_url, model, progress_placeholder=None):
     return result
 
 
+def submit_exam(exam, auto=False):
+    """提交并评分；auto=True 表示倒计时结束后的自动提交。"""
+    with st.spinner(
+        "考试时间已到，正在自动提交并评分，请稍候……"
+        if auto
+        else "正在调用 Xiaomi MiMo 评分主观题，请稍候……"
+    ):
+        result = grade_exam(
+            exam,
+            MIMO_DEFAULT_API_KEY,
+            MIMO_DEFAULT_BASE_URL,
+            MIMO_DEFAULT_MODEL,
+        )
+    exam["submitted"] = True
+    exam["result"] = result
+    exam["auto_submitted"] = bool(auto)
+    exam["submitted_at"] = time.time()
+    st.session_state["exam"] = exam
+
+
 def render_exam_question(q, num, eid, submitted, result):
     uid = q["uid"]
     with st.container(border=True):
@@ -2136,7 +2500,7 @@ def render_exam():
         st.info(
             "考试模式共 50 题、满分 100 分：单选题 30 题（每题 1 分）、多选题 15 题（每题 2 分）、"
             "辨析题 3 题（每题 5 分）、材料题 1 题（10 分）、论述题 1 题（15 分）。"
-            "题目从章节题库中随机抽取，所有题目答完后统一提交，提交后才会显示答案并评分。"
+            "题目从章节题库中随机抽取，开考后限时 90 分钟，时间到自动提交并评分。"
         )
         st.caption("主观题（辨析、材料、论述）由 Xiaomi MiMo 模型评分；模型参数已固定在代码中，无需在页面设置。")
         if st.button("🎲 生成一套新试卷", type="primary", key="exam_create"):
@@ -2146,17 +2510,54 @@ def render_exam():
 
     exam = st.session_state["exam"]
     eid = exam["id"]
-    submitted = bool(exam.get("submitted"))
-    result = exam.get("result")
+    phase = exam_phase(exam)
+
+    # 服务端兜底：无论前端倒计时是否触发，只要已到截止时间就自动提交。
+    if phase == "running" and (
+        exam.get("force_submit") or time.time() >= float(exam.get("deadline") or 0)
+    ):
+        submit_exam(exam, auto=True)
+        st.rerun()
 
     top_cols = st.columns([2, 1, 1])
-    top_cols[0].markdown(f"### 马克思主义基本原理 · 随机模拟考试")
+    top_cols[0].markdown("### 马克思主义基本原理 · 随机模拟考试")
     top_cols[1].caption(f"生成时间：{exam.get('created_at', '')}")
     top_cols[2].caption("满分 100 分")
     st.caption(
         "题型与分值：单选 30×1 分｜多选 15×2 分｜辨析 3×5 分｜材料 1×10 分｜论述 1×15 分。"
-        "所有题目答完后，点击页面最下方“提交答案并评分”。"
+        "限时 90 分钟，时间到自动提交并评分。"
     )
+
+    # 开考须知弹窗、全屏、倒计时和离开提醒统一由前端控制器处理。
+    events = render_exam_guard(exam)
+
+    if phase == "intro":
+        started_payload = events.get("started")
+        if started_payload:
+            payload = started_payload if isinstance(started_payload, dict) else {}
+            now = time.time()
+            exam["started_at"] = now
+            exam["deadline"] = now + EXAM_DURATION_SECONDS
+            exam["fullscreen_ok"] = bool(payload.get("fullscreen"))
+            exam["fullscreen_error"] = str(payload.get("fullscreen_error") or "")
+            st.session_state["exam"] = exam
+            st.rerun()
+        st.caption("请先阅读弹窗中的考试须知，点击“开始考试并全屏”后开始答题。")
+        return
+
+    if phase == "running" and events.get("expired"):
+        exam["force_submit"] = True
+        st.session_state["exam"] = exam
+        st.rerun()
+
+    submitted = bool(exam.get("submitted"))
+    result = exam.get("result")
+
+    if phase == "running" and exam.get("fullscreen_ok") is False:
+        st.warning(
+            "浏览器未允许自动进入全屏，请按 F11 手动进入全屏。倒计时已开始，不会暂停。",
+            icon=":material/fullscreen:",
+        )
 
     if submitted and result:
         total = result["total_score"]
@@ -2167,7 +2568,10 @@ def render_exam():
         c[2].metric("主观题得分", f"{result['subjective_score']:.1f} / {subj_max}")
         if result.get("errors"):
             st.warning("部分主观题 AI 评分失败，总分未包含未评分题目：" + "；".join(result["errors"])[:500])
-        st.success("试卷已提交，以下显示评分结果、正确答案和 AI 评语。")
+        if exam.get("auto_submitted"):
+            st.warning("考试时间已到，系统已自动提交试卷并评分。以下显示评分结果、正确答案和 AI 评语。")
+        else:
+            st.success("试卷已提交，以下显示评分结果、正确答案和 AI 评语。")
 
     idx = 0
     for key, heading, count, score in EXAM_PLAN:
@@ -2183,24 +2587,9 @@ def render_exam():
     if not submitted:
         st.caption("请检查是否已作答全部题目。提交后将无法修改答案，并调用 Xiaomi MiMo 对主观题评分。")
         if st.button("📝 提交答案并评分", type="primary", key=f"exam_submit_{eid}"):
-            status_placeholder = st.empty()
-            status_placeholder.info("正在评分，请稍候……")
-            with st.spinner("正在调用 Xiaomi MiMo 评分主观题，请稍候……"):
-                result = grade_exam(
-                    exam,
-                    MIMO_DEFAULT_API_KEY,
-                    MIMO_DEFAULT_BASE_URL,
-                    MIMO_DEFAULT_MODEL,
-                    status_placeholder,
-                )
-            exam["submitted"] = True
-            exam["result"] = result
-            st.session_state["exam"] = exam
+            submit_exam(exam, auto=False)
             st.rerun()
-        st.caption("提示：重新生成试卷会清空当前所有作答。")
-        if st.button("🔄 重新生成试卷（清空当前作答）", key=f"exam_regen_{eid}"):
-            st.session_state["exam"] = make_exam()
-            st.rerun()
+        st.caption("考试进行中，页面已锁定；提交试卷后才能重新生成新试卷。")
     else:
         if st.button("🔄 重新生成一套新试卷", key=f"exam_regen_done_{eid}"):
             st.session_state["exam"] = make_exam()
@@ -2367,12 +2756,17 @@ with st.sidebar:
     st.title("📘 马原章节刷题")
     st.caption("2026秋季 马克思主义基本原理")
     st.divider()
+    _active_exam = st.session_state.get("exam")
+    _exam_locked = bool(_active_exam) and not _active_exam.get("submitted")
     page = st.radio(
         "页面",
         ["客观题（章节测验）", "主观题练习", "案例分析", "考试模式（100分）"],
         index=0,
         key="page_select",
+        disabled=_exam_locked,
     )
+    if _exam_locked:
+        st.caption("考试进行中，页面导航已锁定；提交试卷后恢复。")
     st.divider()
     if page == "客观题（章节测验）":
         chapter = st.selectbox("选择章节", CHAPTERS, index=0, key="obj_chapter")
@@ -2382,7 +2776,7 @@ with st.sidebar:
         type_filter = st.radio("按题型筛选", ["全部", "单选题", "多选题"], index=0, key="obj_type")
         keyword = st.text_input("搜索题目关键词（可选）", key="obj_search", placeholder="如：矛盾、实践、资本")
         st.divider()
-        if st.button("🔄 清空客观题作答记录", use_container_width=True):
+        if st.button("🔄 清空客观题作答记录", width="stretch"):
             for k in list(st.session_state.keys()):
                 if k.startswith(("ans_obj_", "ans_objm_")):
                     del st.session_state[k]
@@ -2392,7 +2786,7 @@ with st.sidebar:
         subj_chapter = st.selectbox("选择章节", SUBJ_CHAPTERS, index=0, key="subj_chapter")
         st.divider()
         st.caption("共 6 份主观题练习文档（第一至第六章），52 道题。")
-        if st.button("🧹 清空主观题作答记录", use_container_width=True):
+        if st.button("🧹 清空主观题作答记录", width="stretch"):
             for k in list(st.session_state.keys()):
                 if k.startswith(("ans_subj_", "ans_subjm_")):
                     del st.session_state[k]
