@@ -17,7 +17,6 @@ import base64
 import gzip
 import html
 import json
-import os
 import random
 import re
 import time
@@ -2139,7 +2138,7 @@ def render_exam():
             "辨析题 3 题（每题 5 分）、材料题 1 题（10 分）、论述题 1 题（15 分）。"
             "题目从章节题库中随机抽取，所有题目答完后统一提交，提交后才会显示答案并评分。"
         )
-        st.caption("主观题（辨析、材料、论述）由 Xiaomi MiMo 模型评分；请在左侧填写 API Key。未填写 Key 时无法提交评分。")
+        st.caption("主观题（辨析、材料、论述）由 Xiaomi MiMo 模型评分；模型参数已固定在代码中，无需在页面设置。")
         if st.button("🎲 生成一套新试卷", type="primary", key="exam_create"):
             st.session_state["exam"] = make_exam()
             st.rerun()
@@ -2184,25 +2183,20 @@ def render_exam():
     if not submitted:
         st.caption("请检查是否已作答全部题目。提交后将无法修改答案，并调用 Xiaomi MiMo 对主观题评分。")
         if st.button("📝 提交答案并评分", type="primary", key=f"exam_submit_{eid}"):
-            api_key = (st.session_state.get("mimo_api_key_input") or "").strip()
-            api_key = api_key or MIMO_DEFAULT_API_KEY or os.environ.get("XIAOMI_MIMO_API_KEY", "").strip() or os.environ.get("MIMO_API_KEY", "").strip()
-            if not api_key:
-                st.error("请先在左侧“AI 评分设置”中填写 Xiaomi MiMo API Key（或在环境变量 XIAOMI_MIMO_API_KEY 中配置），再提交试卷。")
-            else:
-                status_placeholder = st.empty()
-                status_placeholder.info("正在评分，请稍候……")
-                with st.spinner("正在调用 Xiaomi MiMo 评分主观题，请稍候……"):
-                    result = grade_exam(
-                        exam,
-                        api_key,
-                        st.session_state.get("mimo_base_url_input") or MIMO_DEFAULT_BASE_URL,
-                        st.session_state.get("mimo_model_input") or MIMO_DEFAULT_MODEL,
-                        status_placeholder,
-                    )
-                exam["submitted"] = True
-                exam["result"] = result
-                st.session_state["exam"] = exam
-                st.rerun()
+            status_placeholder = st.empty()
+            status_placeholder.info("正在评分，请稍候……")
+            with st.spinner("正在调用 Xiaomi MiMo 评分主观题，请稍候……"):
+                result = grade_exam(
+                    exam,
+                    MIMO_DEFAULT_API_KEY,
+                    MIMO_DEFAULT_BASE_URL,
+                    MIMO_DEFAULT_MODEL,
+                    status_placeholder,
+                )
+            exam["submitted"] = True
+            exam["result"] = result
+            st.session_state["exam"] = exam
+            st.rerun()
         st.caption("提示：重新生成试卷会清空当前所有作答。")
         if st.button("🔄 重新生成试卷（清空当前作答）", key=f"exam_regen_{eid}"):
             st.session_state["exam"] = make_exam()
@@ -2405,30 +2399,8 @@ with st.sidebar:
             st.rerun()
         st.caption("参考答案为教材原理整理，非课程官方标准答案。")
     elif page == "考试模式（100分）":
-        st.markdown("**AI 评分设置（Xiaomi MiMo）**")
-        st.text_input(
-            "Xiaomi MiMo API Key",
-            value=MIMO_DEFAULT_API_KEY,
-            type="password",
-            key="mimo_api_key_input",
-            placeholder="已内置默认 Key，可直接提交评分",
-            help="已内置默认 Key；也可在页面修改，或设置环境变量 XIAOMI_MIMO_API_KEY。",
-        )
-        with st.expander("模型参数（默认即可）", expanded=False):
-            st.text_input(
-                "Base URL",
-                value=MIMO_DEFAULT_BASE_URL,
-                key="mimo_base_url_input",
-                help="Xiaomi MiMo 的 OpenAI 兼容接口地址。",
-            )
-            st.text_input(
-                "模型名称",
-                value=MIMO_DEFAULT_MODEL,
-                key="mimo_model_input",
-            )
-        st.caption("默认模型：mimo-v2.6-flash。API Key 已内置，可直接提交评分；也可在页面替换为自己的 Key。")
-        st.divider()
         st.caption("考试模式：随机抽题，满分 100 分；提交前不显示答案，提交后由 AI 对主观题评分。")
+        st.caption("AI 评分参数已固定在代码中，页面不提供模型设置。")
     else:
         st.caption("共 8 份案例分析文档，18 个案例、32 个思考讨论题。")
         st.caption("案例评析为课程文档原文，可展开核对。")
