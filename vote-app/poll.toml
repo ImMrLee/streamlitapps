@@ -1,0 +1,49 @@
+# ============================================================
+# 唯一一个投票的问题和八个大选项都在这个文件里修改
+# （保存后刷新页面即可同步；部署到云上时提交到 GitHub 会自动重新部署）
+#
+# question     = 投票问题（留空表示暂不开放）
+# options      = 八个大选项，必须正好 8 个非空字符串，不能重复，每个最多 100 个字符
+# descriptions = 可选：每个选项下面各自的一段说明，必须正好 8 项，可以留空 ""
+#                （不写 descriptions 时默认全部为空）
+#
+# 填写示例：
+# question = "你最喜欢的水果？"
+# options = ["苹果", "香蕉", "橙子", "葡萄", "西瓜", "草莓", "芒果", "桃子"]
+# descriptions = [
+#   "常见品种，口感清脆",
+#   "软糯香甜，补充能量",
+#   "酸甜多汁，维 C 丰富",
+#   "皮薄无籽，清甜爽口",
+#   "夏天消暑必备",
+#   "香气浓郁，酸甜可口",
+#   "果肉细腻，香甜软糯",
+#   "脆甜多汁，果香浓郁",
+# ]
+#
+# 注意：
+# - 一旦已经有人投票，修改 poll.toml 不会覆盖当前投票；
+#   需要先在「管理」页点击「清空票数」，再修改 poll.toml。
+# ============================================================
+
+question = "请为1月7日的Minecraft整合包投票！"
+options = [
+  "MON - Minecraft版的严阵以待",
+  "地下酒吧：酿酒，调酒与枪战",
+  "核末日之后 - 经典阵营类RPG",
+  "探索者黎明 - 与凋零风暴的永恒对抗",
+  "自渊而上 - 破九界之壁, 自深渊而来",
+  "平底锅侠 - 白天模拟经营，夜晚化身正义",
+  "逆转未来 - 开局就是战斗爽",
+  "都市物语 - 养老冒险经营应有尽有",
+]
+descriptions = [
+  "MON的最近动态：https://www.bilibili.com/video/BV1Xu2jzPEco",
+  "地下酒吧宣传视频：https://www.bilibili.com/video/BV17auR6GEWR",
+  "核末日之后宣传视频：https://www.bilibili.com/video/BV1339uBLEWh",
+  "探索者黎明介绍视频：https://www.bilibili.com/video/BV1DJR9B6EHZ",
+  "自渊而上介绍视频：https://www.bilibili.com/video/BV1wzfAB8EeG",
+  "平底锅侠宣传视频：https://www.bilibili.com/video/BV1Kr7szVELn",
+  "逆转未来介绍视频：https://www.bilibili.com/video/BV15FXHB7EBx",
+  "都市物语宣传视频：https://www.bilibili.com/video/BV1z7b462EWK",
+]
